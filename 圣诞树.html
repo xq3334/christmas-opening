@@ -1,0 +1,854 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#040710">
+  <title>NOËL · 粒子圣诞树</title>
+  <style>
+    :root { color-scheme: dark; background: #040710; }
+    body { margin: 0; overflow: hidden; }
+    canvas {
+      position: fixed;
+      inset: 0;
+      display: block;
+      width: 100%;
+      height: 100vh;
+      height: 100dvh;
+    }
+    #landscape { pointer-events: none; }
+    #view {
+      cursor: grab;
+      touch-action: none;
+    }
+    canvas:active { cursor: grabbing; }
+    canvas:focus-visible { outline: 2px solid #a7ead5; outline-offset: -4px; }
+  </style>
+</head>
+<body>
+  <canvas id="landscape" aria-hidden="true"></canvas>
+  <canvas id="view" tabindex="0" aria-label="雪中的粒子圣诞树。拖动或使用方向键调整视角，Esc 跳过开场。"></canvas>
+
+  <script>
+    (() => {
+      "use strict";
+
+      const canvas = document.querySelector("#view");
+      const sceneContext = canvas.getContext("2d");
+      const landscape = document.querySelector("#landscape");
+      const landscapeContext = landscape.getContext("2d", { alpha: false });
+      const treeLayer = document.createElement("canvas");
+      const treeContext = treeLayer.getContext("2d");
+      if (!sceneContext || !treeContext || !landscapeContext) return;
+      let ctx = sceneContext;
+
+      const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+
+      const TAU = Math.PI * 2;
+      const RAD = Math.PI / 180;
+      const TOP = 1.77;
+      const BASE = -1.83;
+      const FLOOR = -2.14;
+      const STAR = 2.04;
+      const TURN_SPEED = .0001;
+      const OPENING_DURATION = 5.4;
+      const STAR_IGNITION = 3.88;
+      const palette = [
+        "38,164,129", "94,234,184", "176,255,228", "255,241,197",
+        "255,185,95", "105,224,236", "115,166,255", "187,164,255", "224,248,255"
+      ];
+      const tree = [];
+      const lights = [];
+      const ribbons = [[], []];
+      const snowfall = [];
+      const ripples = [];
+      let skipOpening = reducedMotion.matches;
+      let snowCount = 0;
+      let seed = 124608;
+      let width = 0;
+      let height = 0;
+      let scale = 0;
+      let originX = 0;
+      let originY = 0;
+      let pixelRatio = 1;
+      let layerWidth = 0;
+      let layerLeft = 0;
+      let yaw = 18 * RAD;
+      let pitch = .14;
+      let drag = null;
+      let velocityX = 0;
+      let velocityY = 0;
+      let previousTime = 0;
+      let frame = 0;
+      let elapsed = 0;
+      let turnCos = 1;
+      let turnSin = 0;
+      let tiltCos = 1;
+      let tiltSin = 0;
+      let x = 0;
+      let y = 0;
+      let depth = 0;
+      let perspective = 1;
+
+      function random() {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        return seed / 4294967296;
+      }
+
+      function point(radius, theta, py, size, color) {
+        const phase = random() * TAU;
+        const branchHeight = Math.max(0, Math.min(1, (py - BASE) / (TOP - BASE)));
+        const orbit = .22 + (1 - branchHeight) * .49 + phase * .055;
+        return {
+          x: Math.cos(theta) * radius, y: py, z: Math.sin(theta) * radius, size, color, phase,
+          launch: .45 + branchHeight * 1.17 + phase * .081,
+          settle: 1.42 + branchHeight * .63 + phase * .026,
+          orbitX: Math.cos(theta + phase * .35) * orbit,
+          orbitZ: Math.sin(theta + phase * .35) * orbit
+        };
+      }
+
+      const layers = [0, .17, .29, .405, .52, .637, .75, .865, 1];
+      for (let index = 0; index < 11800; index++) {
+        const t = Math.pow(random(), .67);
+        let layer = 0;
+        while (t > layers[layer + 1]) layer++;
+        const section = (t - layers[layer]) / (layers[layer + 1] - layers[layer]);
+        const theta = random() * TAU;
+        const folding = Math.sin(theta * (9 + layer) + layer * 2.73);
+        const frond = Math.pow(.5 + .5 * folding, 3);
+        const edge = .65 + .33 * Math.pow(section, .8) + .085 * frond;
+        const surface = .29 + .72 * Math.pow(random(), .36);
+        const radius = 1.64 * Math.pow(t, .87) * edge * surface;
+        const py = TOP + (BASE - TOP) * t - (.15 + .1 * frond) * Math.pow(surface, 3) * t
+          + (random() - .5) * (.055 + .065 * t);
+        const brightness = random();
+        const frosted = surface > .69 && (section > .72 || t < .32);
+        const color = frosted && brightness > .69 ? (brightness > .91 ? 8 : 6)
+          : brightness > .985 ? 7 : brightness > .935 ? 3 : brightness > .83 ? 2
+          : brightness > .44 ? 1 : brightness > .27 ? 5 : 0;
+        tree.push(point(radius, theta, py, .53 + 1.43 * Math.pow(random(), 3.1), color));
+      }
+
+      function ribbonPosition(t, strand) {
+        const theta = -1.43 + t * TAU * 4.1;
+        const twist = Math.sin(t * TAU * 6);
+        return {
+          theta: theta + strand * (.11 + twist * .08),
+          radius: 1.66 * Math.pow(t, .87) * (1 + strand * .016),
+          y: TOP + (BASE - TOP - .11) * t + .036 * Math.sin(theta * 1.5) + strand * (.045 + twist * .023)
+        };
+      }
+
+      for (let strand = 0; strand < ribbons.length; strand++) {
+        for (let index = 0; index <= 330; index++) {
+          const t = .07 + .925 * index / 330;
+          const path = ribbonPosition(t, strand);
+          ribbons[strand].push({
+            x: Math.cos(path.theta) * path.radius,
+            y: path.y,
+            z: Math.sin(path.theta) * path.radius
+          });
+        }
+      }
+
+      for (let index = 0; index < 1850; index++) {
+        const t = .07 + .925 * (index + random()) / 1850;
+        const strand = random() < .29 ? 1 : 0;
+        const path = ribbonPosition(t, strand);
+        const color = strand ? (random() < .7 ? 8 : 7) : (random() < .53 ? 3 : 4);
+        lights.push(point(path.radius * (.993 + (random() - .5) * .14), path.theta + (random() - .5) * .15,
+          path.y + (random() - .5) * (.05 + t * .095), .52 + 1.65 * Math.pow(random(), 3.4), color));
+      }
+
+      for (let index = 0; index < 1450; index++) {
+        const nearness = Math.pow(random(), 1.45);
+        snowfall.push({
+          x: random(),
+          y: random(),
+          phase: random() * TAU,
+          speed: 10 + nearness * 42 + random() * 6,
+          radius: .63 + nearness * 2.65,
+          opacity: .27 + nearness * .47 + random() * .15,
+          sway: 8 + nearness * 28,
+          foreground: nearness > .53,
+          crystal: nearness > .981,
+          soft: nearness > .93
+        });
+      }
+
+      function glowSprite(rgb, edge) {
+        const sprite = document.createElement("canvas");
+        sprite.width = sprite.height = 48;
+        const ink = sprite.getContext("2d");
+        const fade = ink.createRadialGradient(24, 24, 0, 24, 24, 24);
+        fade.addColorStop(0, `rgba(${rgb},1)`);
+        fade.addColorStop(.32, `rgba(${rgb},${edge})`);
+        fade.addColorStop(1, `rgba(${rgb},0)`);
+        ink.fillStyle = fade;
+        ink.fillRect(0, 0, 48, 48);
+        return sprite;
+      }
+
+      const snowSprite = glowSprite("229,245,255", .79);
+      const softSnow = glowSprite("181,213,255", .29);
+      const goldHalo = glowSprite("255,190,101", .37);
+      const iceHalo = glowSprite("116,208,255", .34);
+      const crystal = glowSprite("159,208,255", .07);
+      const crystalInk = crystal.getContext("2d");
+      crystalInk.translate(24, 24);
+      crystalInk.strokeStyle = "#e6f4ffbf";
+      crystalInk.lineWidth = 1.55;
+      crystalInk.lineCap = "round";
+      crystalInk.beginPath();
+      for (let arm = 0; arm < 6; arm++) {
+        crystalInk.rotate(TAU / 6);
+        crystalInk.moveTo(0, 0);
+        crystalInk.lineTo(0, -19);
+        crystalInk.moveTo(-4.5, -14.5);
+        crystalInk.lineTo(0, -10);
+        crystalInk.lineTo(4.5, -14.5);
+      }
+      crystalInk.stroke();
+
+      const ignitionSparks = Array.from({ length: 150 }, (_, index) => {
+        const bearing = index * 2.399963;
+        const reach = .24 + skyNoise(index, 320) ** 1.28 * 1.12;
+        return {
+          dx: Math.cos(bearing) * reach,
+          dy: Math.sin(bearing) * reach,
+          size: .66 + skyNoise(index, 321) ** 3 * 2.25,
+          fade: .52 + skyNoise(index, 322) * .91,
+          warm: index % 3 !== 0
+        };
+      });
+
+      function ease(start, end, time) {
+        const value = Math.max(0, Math.min(1, (time - start) / (end - start)));
+        return value * value * (3 - 2 * value);
+      }
+
+      function skyNoise(index, seed) {
+        const hash = Math.sin(index * 83.71 + seed * 29.31) * 43758.5453;
+        return hash - Math.floor(hash);
+      }
+
+      function terrainNoise(position, seed) {
+        const index = Math.floor(position);
+        const fraction = position - index;
+        const blend = fraction * fraction * (3 - 2 * fraction);
+        return skyNoise(index, seed) * (1 - blend) + skyNoise(index + 1, seed) * blend;
+      }
+
+      function paintIce(ink, horizon) {
+        const span = height - horizon;
+        const surface = ink.createLinearGradient(0, horizon, 0, height);
+        surface.addColorStop(0, "#152637");
+        surface.addColorStop(.29, "#102435");
+        surface.addColorStop(1, "#08121e");
+        ink.fillStyle = surface;
+        ink.fillRect(0, horizon, width, span);
+
+        const sheen = ink.createRadialGradient(width * .5, horizon, 0, width * .5, horizon, Math.max(width, height) * .52);
+        sheen.addColorStop(0, "#45657b49");
+        sheen.addColorStop(.51, "#25445e25");
+        sheen.addColorStop(1, "#223b5000");
+        ink.fillStyle = sheen;
+        ink.fillRect(0, horizon, width, span);
+
+        ink.lineCap = "round";
+        for (let index = 0; index < 1300; index++) {
+          const distance = skyNoise(index, 718) ** 1.72;
+          const x = width * skyNoise(index, 719);
+          const y = horizon + span * distance;
+          const length = (4 + skyNoise(index, 720) ** 2 * 147) * (.18 + distance * .93);
+          const tint = index % 5 === 0 ? "3,12,22" : "136,171,192";
+          ink.strokeStyle = `rgba(${tint},${skyNoise(index, 721) * Math.min(1, distance * 10) * (.145 - distance * .036)})`;
+          ink.lineWidth = .37 + distance * .78;
+          ink.beginPath();
+          ink.moveTo(x, y);
+          ink.quadraticCurveTo(x + length * .48, y + terrainNoise(x, 724) * 1.8, x + length, y + distance * 1.3);
+          ink.stroke();
+        }
+
+        for (let crack = 0; crack < 10; crack++) {
+          const side = crack % 2 ? 1 : -1;
+          const farX = width * (.46 + side * (.04 + skyNoise(crack, 736) * .28));
+          const nearX = width * (.5 + side * (.29 + skyNoise(crack, 737) * .51));
+          const startY = horizon + span * (.06 + skyNoise(crack, 738) * .47);
+          const endY = height + span * (.03 + skyNoise(crack, 739) * .12);
+          const strength = skyNoise(crack, 740);
+          let previousX = farX;
+          let previousY = startY;
+          for (let segment = 1; segment <= 15; segment++) {
+            const t = segment / 15;
+            const x = farX + (nearX - farX) * t ** 1.24
+              + (skyNoise(segment, crack + 830) - .5) * width * t * .06;
+            const y = startY + (endY - startY) * t;
+            ink.strokeStyle = `rgba(136,173,195,${strength * (.038 + t * .16)})`;
+            ink.lineWidth = .43 + t * .91;
+            ink.beginPath();
+            ink.moveTo(previousX, previousY);
+            ink.lineTo(x, y);
+            if (segment % 4 === 0) {
+              ink.moveTo(x, y);
+              ink.lineTo(x + (t * width * .09 + 12) * side, y + span * (.03 + strength * .055));
+            }
+            ink.stroke();
+            previousX = x;
+            previousY = y;
+          }
+        }
+      }
+
+      function paintLandscape() {
+        const detail = Math.min(pixelRatio, 1.35);
+        landscape.width = Math.max(1, Math.round(width * detail));
+        landscape.height = Math.max(1, Math.round(height * detail));
+        const ink = landscapeContext;
+        ink.setTransform(detail, 0, 0, detail, 0, 0);
+        const horizon = height * .57;
+
+        const sky = ink.createLinearGradient(0, 0, 0, horizon);
+        sky.addColorStop(0, "#050a15");
+        sky.addColorStop(.64, "#0c1828");
+        sky.addColorStop(1, "#152637");
+        ink.fillStyle = sky;
+        ink.fillRect(0, 0, width, height);
+        paintIce(ink, horizon);
+
+        const mist = ink.createLinearGradient(0, horizon - height * .086, 0, horizon + height * .085);
+        mist.addColorStop(0, "#7596aa00");
+        mist.addColorStop(.5, "#7291a523");
+        mist.addColorStop(1, "#7596aa00");
+        ink.fillStyle = mist;
+        ink.fillRect(0, horizon - height * .086, width, height * .171);
+
+        const vignette = ink.createRadialGradient(width * .5, height * .48, Math.min(width, height) * .235,
+          width * .5, height * .48, Math.hypot(width, height) * .62);
+        vignette.addColorStop(0, "#03091400");
+        vignette.addColorStop(1, "#020611ab");
+        ink.fillStyle = vignette;
+        ink.fillRect(0, 0, width, height);
+      }
+
+      function project(px, py, pz) {
+        const rx = px * turnCos - pz * turnSin;
+        const rz = px * turnSin + pz * turnCos;
+        const ry = py * tiltCos - rz * tiltSin;
+        depth = py * tiltSin + rz * tiltCos;
+        perspective = 8.8 / (8.8 - depth);
+        x = originX + rx * scale * perspective;
+        y = originY - ry * scale * perspective;
+      }
+
+      const pointStyles = palette.map(color => [.14, .29, .48, .73, .94].map(alpha => `rgba(${color},${alpha})`));
+      const groups = pointStyles.flat().map(() => []);
+
+      function bloom(px, py, radius, rgb, opacity) {
+        const light = ctx.createRadialGradient(px, py, 0, px, py, radius);
+        light.addColorStop(0, `rgba(${rgb},${opacity})`);
+        light.addColorStop(.24, `rgba(${rgb},${opacity * .44})`);
+        light.addColorStop(1, `rgba(${rgb},0)`);
+        ctx.fillStyle = light;
+        ctx.fillRect(px - radius, py - radius, radius * 2, radius * 2);
+      }
+
+      function drawIceLight(iceY, intensity) {
+        ctx.save();
+        ctx.globalAlpha = intensity;
+        ctx.translate(originX, iceY);
+        ctx.scale(1, .125);
+        ctx.globalCompositeOperation = "screen";
+        bloom(0, 0, scale * 2.38, "36,92,172", .26);
+        bloom(0, 0, scale * 1.65, "53,225,190", .27);
+        bloom(0, 0, scale * .81, "180,255,226", .2);
+        ctx.restore();
+      }
+
+      function drawReflection(iceY, time) {
+        const start = Math.round(iceY * pixelRatio);
+        const compression = Math.min(.4, (height - iceY) / iceY * 1.03);
+        const band = Math.max(4, Math.round(8 * pixelRatio));
+        ctx.save();
+        ctx.translate(layerLeft, start / pixelRatio);
+        ctx.scale(1, -compression);
+        ctx.globalCompositeOperation = "screen";
+        // The ice breaks the reflected tree into shallow, uneven horizontal bands.
+        for (let distance = 0; distance < start; distance += band) {
+          const thickness = Math.min(band, start - distance);
+          const progress = distance / start;
+          const y = distance / pixelRatio;
+          const grain = .5 + .5 * Math.sin(distance * .11 + time * 1.2);
+          const shimmer = Math.sin(y * .12 + time * 1.25) + .57 * Math.sin(y * .031 - time * .81);
+          ctx.globalAlpha = (1 - progress * .81) * (.29 + grain * .25);
+          ctx.drawImage(treeLayer, 0, start - distance - thickness, treeLayer.width, thickness,
+            shimmer * (2 + progress * 7), -y - thickness / pixelRatio, layerWidth, thickness / pixelRatio);
+        }
+        ctx.restore();
+      }
+
+      function drawRipples(time) {
+        while (ripples.length && time - ripples[0].time >= 2.5) ripples.shift();
+        for (const ripple of ripples) {
+          for (let ring = 0; ring < 3; ring++) {
+            const age = time - ripple.time - ring * .23;
+            if (age < 0 || age >= 1.75) continue;
+            const radius = 4 + age * Math.max(33, scale * .46);
+            ctx.globalAlpha = Math.sin(age / 1.75 * Math.PI) * .52;
+            ctx.lineWidth = .85;
+            ctx.strokeStyle = ring === 0 ? "#f9e5b4" : "#b0f1ff";
+            ctx.beginPath();
+            ctx.ellipse(ripple.x, ripple.y, radius, radius * .23, 0, 0, TAU);
+            ctx.stroke();
+          }
+        }
+        ctx.globalAlpha = 1;
+      }
+
+      function drawSnow(time, foreground) {
+        const fallDistance = height + 52;
+        const driftWidth = width + 112;
+        for (let index = 0; index < snowCount; index++) {
+          const flake = snowfall[index];
+          if (flake.foreground !== foreground) continue;
+          const py = (flake.y * fallDistance + time * flake.speed) % fallDistance - 26;
+          const drift = Math.sin(time * .43 + flake.phase) * flake.sway;
+          const px = (flake.x * driftWidth + time * flake.speed * .18) % driftWidth - 56 + drift;
+          const diameter = flake.radius * (flake.crystal ? 6.5 : flake.soft ? 6.8 : 2.92);
+          ctx.globalAlpha = flake.opacity * (flake.soft ? .62 : 1);
+          const sprite = flake.crystal ? crystal : flake.soft ? softSnow : snowSprite;
+          ctx.drawImage(sprite, px - diameter / 2, py - diameter / 2, diameter, diameter);
+        }
+        ctx.globalAlpha = 1;
+      }
+
+      function drawRibbons(front, reveal) {
+        const size = Math.max(.65, Math.min(1.42, scale / 136));
+        ctx.lineCap = "round";
+        for (let strand = 0; strand < ribbons.length; strand++) {
+          const path = new Path2D();
+          const points = ribbons[strand];
+          const start = Math.floor((1 - reveal) * (points.length - 1));
+          project(points[start].x, points[start].y, points[start].z);
+          let lastX = x;
+          let lastY = y;
+          let lastDepth = depth;
+          let drawing = false;
+          for (let index = start + 1; index < points.length; index++) {
+            const item = points[index];
+            project(item.x, item.y, item.z);
+            if (((depth + lastDepth) * .5 >= .08) === front) {
+              if (!drawing) path.moveTo(lastX, lastY);
+              path.lineTo(x, y);
+              drawing = true;
+            } else {
+              drawing = false;
+            }
+            lastX = x;
+            lastY = y;
+            lastDepth = depth;
+          }
+
+          ctx.globalAlpha = front ? 1 : .22;
+          const styles = strand === 0
+            ? [[7.5, "#ffae5930"], [3.15, "#ffc46a79"], [.82, "#ffe9b9df"]]
+            : [[4.7, "#818bff33"], [1.55, "#98c7ff63"], [.51, "#d8f3ffc2"]];
+          for (const [weight, color] of styles) {
+            ctx.lineWidth = size * weight;
+            ctx.strokeStyle = color;
+            ctx.stroke(path);
+          }
+        }
+        ctx.globalAlpha = 1;
+      }
+
+      function drawPoints(points, time, ribbon, assemble) {
+        for (const group of groups) group.length = 0;
+        const spriteScale = Math.max(.67, Math.min(1.25, scale / 131));
+        for (const item of points) {
+          let opacity = 1;
+          let stretch = 1;
+          if (assemble && time < item.launch + item.settle + .68) {
+            const age = time - item.launch - (ribbon ? .42 : 0);
+            if (age < 0) continue;
+            const rise = ease(0, item.settle, age);
+            const twist = (1 - rise) * (5.7 + item.phase * .25);
+            const spread = (1 - rise) * (1 + Math.sin(rise * Math.PI) * 2.05);
+            const px = item.x * rise + item.orbitX * spread;
+            const pz = item.z * rise + item.orbitZ * spread;
+            const lift = ease(0, item.settle * .84, age);
+            project(px * Math.cos(twist) - pz * Math.sin(twist), FLOOR + (item.y - FLOOR) * lift,
+              px * Math.sin(twist) + pz * Math.cos(twist));
+            opacity = ease(0, .31, age);
+            stretch += Math.sin(rise * Math.PI) * (ribbon ? .72 : .26);
+          } else {
+            project(item.x, item.y, item.z);
+          }
+          const twinkle = Math.sin(time * (ribbon ? 2.25 : 1.65) + item.phase);
+          const light = ribbon
+            ? (depth > .075 ? 3.78 + twinkle * .85 : .82 + twinkle * .74)
+            : 1.65 + depth * 1.05 + twinkle * .73 + item.size * .59;
+          const tone = Math.max(0, Math.min(4, Math.round(light * opacity)));
+          const size = item.size * perspective * spriteScale * (ribbon ? 1.12 : 1) * opacity * stretch;
+          groups[item.color * 5 + tone].push(x, y, size);
+        }
+        ctx.globalCompositeOperation = "lighter";
+        for (let index = 0; index < groups.length; index++) {
+          const group = groups[index];
+          if (!group.length) continue;
+          ctx.beginPath();
+          ctx.fillStyle = pointStyles[Math.floor(index / 5)][index % 5];
+          for (let item = 0; item < group.length; item += 3) {
+            const size = group[item + 2];
+            ctx.rect(group[item] - size / 2, group[item + 1] - size / 2, size, size);
+          }
+          ctx.fill();
+        }
+        ctx.globalCompositeOperation = "source-over";
+      }
+
+      function flare(px, py, horizontal, vertical, color) {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(px, py - vertical);
+        ctx.quadraticCurveTo(px + .58, py - .58, px + horizontal, py);
+        ctx.quadraticCurveTo(px + .58, py + .58, px, py + vertical);
+        ctx.quadraticCurveTo(px - .58, py + .58, px - horizontal, py);
+        ctx.quadraticCurveTo(px - .58, py - .58, px, py - vertical);
+        ctx.fill();
+      }
+
+      function drawSparks(time, gain) {
+        const size = Math.max(.63, Math.min(1.3, scale / 138));
+        for (let index = 0; index < lights.length; index += 37) {
+          const item = lights[index];
+          project(item.x, item.y, item.z);
+          const gleam = .5 + .5 * Math.sin(item.phase + time * 1.35);
+          if (depth < -.1 || gleam < .28) continue;
+          const warm = item.color === 3 || item.color === 4;
+          const radius = (6 + 7.5 * gleam) * size;
+          ctx.globalAlpha = gain * (.21 + gleam * .45);
+          ctx.drawImage(warm ? goldHalo : iceHalo, x - radius, y - radius, radius * 2, radius * 2);
+          if (gleam > .62) flare(x, y, (1.5 + 2.45 * gleam) * size, (2.4 + 4.4 * gleam) * size, warm ? "#fff0cc" : "#e0f4ff");
+        }
+
+        for (let index = 24; index < tree.length; index += 167) {
+          const item = tree[index];
+          project(item.x, item.y, item.z);
+          const gleam = .5 + .5 * Math.sin(item.phase + time * .96);
+          if (depth < .12 || gleam < .54) continue;
+          const radius = (4.7 + gleam * 7) * size;
+          ctx.globalAlpha = gain * gleam * .48;
+          ctx.drawImage(iceHalo, x - radius, y - radius, radius * 2, radius * 2);
+          if (gleam > .89) flare(x, y, 2.7 * size, 4.6 * size, "#dcffff");
+        }
+
+        for (let index = 0; index < 5; index++) {
+          const t = (index / 5 + time * .065) % 1;
+          const path = ribbonPosition(.07 + t * .925, 0);
+          project(Math.cos(path.theta) * path.radius, path.y, Math.sin(path.theta) * path.radius);
+          const shine = Math.min(1, (1 - t) * 12, t * 12, (depth + .25) * 1.8);
+          if (shine <= 0) continue;
+          const radius = 21 * size;
+          ctx.globalAlpha = gain * shine * .76;
+          ctx.drawImage(goldHalo, x - radius, y - radius, radius * 2, radius * 2);
+          flare(x, y, size * 5.4, size * 8.4, "#fff9df");
+        }
+        ctx.globalAlpha = 1;
+      }
+
+      function drawStar(time, intensity) {
+        project(0, STAR, 0);
+        const starX = x;
+        const starY = y;
+        const starSize = scale * .223 * (.37 + intensity * .63);
+        const pulse = .955 + .045 * Math.sin(time * 1.18);
+        ctx.save();
+        ctx.globalAlpha = intensity;
+        bloom(starX, starY, starSize * 3.72, "129,158,255", .23 * pulse);
+        bloom(starX, starY, starSize * 2.48, "252,176,91", .23 * pulse);
+        bloom(starX, starY, starSize * 1.34, "255,226,153", .74 * pulse);
+
+        ctx.translate(starX, starY);
+        for (let index = 0; index < 83; index++) {
+          const theta = index * 2.39996 + time * .1;
+          const radius = starSize * (.55 + (index % 29) / 15);
+          const alpha = .14 + .33 * (.5 + .5 * Math.sin(time * 1.05 + index));
+          ctx.fillStyle = index % 3 === 0 ? `rgba(180,211,255,${alpha})` : `rgba(255,229,174,${alpha})`;
+          const dot = index % 7 === 0 ? 1.42 : .74;
+          ctx.fillRect(Math.cos(theta) * radius, Math.sin(theta) * radius, dot, dot);
+        }
+
+        const spike = ctx.createRadialGradient(0, 0, 0, 0, 0, starSize * 1.45);
+        spike.addColorStop(0, "#fffef2");
+        spike.addColorStop(.17, "#fff2c8");
+        spike.addColorStop(.63, "#f7d087d4");
+        spike.addColorStop(1, "#ecc47525");
+        ctx.fillStyle = spike;
+        const starTips = [];
+        const lengths = [1.08, .17, .59, .17, 1.46, .17, .59, .17];
+        ctx.beginPath();
+        for (let index = 0; index < 16; index++) {
+          const theta = index * TAU / 16;
+          const radius = lengths[index % 8] * starSize * pulse;
+          const px = Math.cos(theta) * radius;
+          const py = Math.sin(theta) * radius;
+          starTips.push([px, py]);
+          if (index === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+        for (let index = 0; index < starTips.length; index += 2) {
+          ctx.fillStyle = index < 8 ? "#fff8db95" : "#ffebaf5e";
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(...starTips[index]);
+          ctx.lineTo(...starTips[index + 1]);
+          ctx.closePath();
+          ctx.fill();
+        }
+        flare(0, 0, starSize * .46, starSize * .61, "#fffbe9");
+        ctx.restore();
+      }
+
+      function drawOpeningRings(time, iceY) {
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        ctx.translate(originX, iceY);
+        ctx.scale(1, .21);
+        for (let ring = 0; ring < 6; ring++) {
+          const age = time - ring * .235;
+          const fade = ease(0, .24, age) * (1 - ease(.61, 2.12, age));
+          if (!fade) continue;
+          const radius = scale * (.095 + (1 - Math.exp(-age * 1.21)) * (2.75 + ring * .19));
+          ctx.globalAlpha = fade * (.83 - ring * .063);
+          ctx.strokeStyle = ring % 2 ? "#95dcff" : "#ffe1a3";
+          ctx.lineWidth = ring % 2 ? 3.4 : 5;
+          ctx.beginPath();
+          ctx.arc(0, 0, radius, time * .44 + ring, time * .44 + ring + TAU * .86);
+          ctx.stroke();
+          ctx.globalAlpha *= .28;
+          ctx.lineWidth = 14;
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+        bloom(0, 0, scale * 2.3, "105,211,255", ease(0, .48, time) * (1 - ease(.58, 2.06, time)) * .36);
+        ctx.restore();
+      }
+
+      function drawOpeningTrail(time) {
+        const travel = ease(1.08, STAR_IGNITION, time);
+        const strength = ease(1.08, 1.52, time) * (1 - ease(STAR_IGNITION, STAR_IGNITION + .36, time));
+        if (!strength) return;
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        for (let arm = 0; arm < 2; arm++) {
+          const warm = arm === 0;
+          for (let tail = 42; tail >= 0; tail--) {
+            const u = Math.max(0, travel - tail * .0036);
+            const swirl = u * TAU * 3.2 + arm * Math.PI + .48;
+            const radius = (1 - u) ** .86 * (.73 + .8 * Math.sin(Math.PI * u)) * ease(0, .1, u);
+            project(Math.cos(swirl) * radius, FLOOR + (STAR - FLOOR) * u, Math.sin(swirl) * radius);
+            const fade = strength * (1 - tail / 43) ** 1.85;
+            const glow = (tail === 0 ? .19 : .07) * scale;
+            ctx.globalAlpha = fade * .8;
+            ctx.drawImage(warm ? goldHalo : iceHalo, x - glow, y - glow, glow * 2, glow * 2);
+            const dot = Math.max(1.1, scale * .021 * fade);
+            if (tail === 0) flare(x, y, dot * 2.65, dot * 4.5, warm ? "#fff3d3" : "#c7f3ff");
+            else {
+              ctx.fillStyle = warm ? "#ffe4a4" : "#bcecff";
+              ctx.fillRect(x - dot * .5, y - dot * .5, dot, dot);
+            }
+          }
+        }
+        ctx.restore();
+      }
+
+      function drawIgnition(time) {
+        const age = time - STAR_IGNITION;
+        if (age < 0 || age > 1.45) return;
+        project(0, STAR, 0);
+        const starX = x;
+        const starY = y;
+        const flash = Math.sin(Math.PI * ease(0, .62, age));
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        if (flash > 0) {
+          bloom(starX, starY, scale * (.34 + age * 2), "255,206,127", flash * .47);
+          bloom(starX, starY, scale * (.46 + age * 2.25), "132,188,255", flash * .27);
+          ctx.globalAlpha = flash * .85;
+          flare(starX, starY, scale * (.13 + flash * .34), scale * (.21 + flash * .44), "#fff3cb");
+        }
+        for (const spark of ignitionSparks) {
+          const fade = (1 - ease(.04, spark.fade, age)) * ease(0, .12, age);
+          if (!fade) continue;
+          const spread = scale * (1 - Math.exp(-age * 2.3));
+          const px = starX + spark.dx * spread;
+          const py = starY + spark.dy * spread + scale * age * age * .34;
+          ctx.globalAlpha = fade * .87;
+          ctx.fillStyle = spark.warm ? "#ffe6a3" : "#bee8ff";
+          ctx.fillRect(px, py, spark.size * .86, spark.size * 1.3);
+        }
+        ctx.restore();
+      }
+
+      function render(time) {
+        const opening = !skipOpening && time < OPENING_DURATION;
+        const ribbonReveal = opening ? ease(2.04, 3.66, time) : 1;
+        const sparkGain = opening ? ease(2.76, 4.5, time) : 1;
+        const starGain = opening ? ease(STAR_IGNITION - .05, STAR_IGNITION + .39, time) : 1;
+        ctx.clearRect(0, 0, width, height);
+        turnCos = Math.cos(yaw);
+        turnSin = Math.sin(yaw);
+        tiltCos = Math.cos(pitch);
+        tiltSin = Math.sin(pitch);
+        project(0, FLOOR, 0);
+        const iceY = y;
+        drawIceLight(iceY, opening ? ease(.04, .94, time) : 1);
+        drawSnow(time, false);
+        if (opening) drawOpeningRings(time, iceY);
+        ctx = treeContext;
+        ctx.clearRect(layerLeft, 0, layerWidth, height);
+        if (ribbonReveal > 0) drawRibbons(false, ribbonReveal);
+        drawPoints(tree, time, false, opening);
+        if (ribbonReveal > 0) drawRibbons(true, ribbonReveal);
+        drawPoints(lights, time, true, opening);
+        if (sparkGain > 0) drawSparks(time, sparkGain);
+        if (starGain > 0) drawStar(time, starGain);
+        ctx = sceneContext;
+        drawReflection(iceY, time);
+        drawRipples(time);
+        ctx.drawImage(treeLayer, layerLeft, 0, layerWidth, height);
+        if (opening) {
+          drawOpeningTrail(time);
+          drawIgnition(time);
+        }
+        drawSnow(time, true);
+      }
+
+      function resize() {
+        const rect = canvas.getBoundingClientRect();
+        width = rect.width;
+        height = rect.height;
+        pixelRatio = Math.min(devicePixelRatio || 1, 1.65);
+        canvas.width = Math.max(1, Math.round(width * pixelRatio));
+        canvas.height = Math.max(1, Math.round(height * pixelRatio));
+        sceneContext.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+
+        scale = Math.min(width / 4.17, height / 6.8);
+        originX = width * .5;
+        originY = height * .729 - scale * 2.13;
+        treeLayer.width = Math.max(1, Math.ceil(Math.min(width, scale * 4.8) * pixelRatio));
+        treeLayer.height = canvas.height;
+        layerWidth = treeLayer.width / pixelRatio;
+        layerLeft = (width - layerWidth) / 2;
+        treeContext.setTransform(pixelRatio, 0, 0, pixelRatio, -layerLeft * pixelRatio, 0);
+        snowCount = Math.round(Math.min(snowfall.length, Math.max(350, width * height / 1080)));
+        paintLandscape();
+        requestDraw();
+      }
+
+      const moving = () => Math.abs(velocityX) + Math.abs(velocityY) > .000025;
+
+      function requestDraw() {
+        if (!frame) frame = requestAnimationFrame(tick);
+      }
+
+      function tick(time) {
+        frame = 0;
+        const frameTime = previousTime ? Math.min(time - previousTime, 100) : 0;
+        const delta = Math.min(frameTime, 36);
+        previousTime = time;
+        if (!reducedMotion.matches) {
+          elapsed += frameTime / 1000;
+          if (!drag) yaw = (yaw + TURN_SPEED * frameTime) % TAU;
+        }
+        if (!drag && moving()) {
+          yaw += velocityX * delta;
+          pitch = Math.max(-.34, Math.min(.46, pitch + velocityY * delta));
+          const decay = Math.pow(.82, delta / 16.67);
+          velocityX *= decay;
+          velocityY *= decay;
+        }
+        render(elapsed);
+        if (!reducedMotion.matches) requestDraw();
+        else previousTime = 0;
+      }
+
+      function clearInertia() {
+        velocityX = 0;
+        velocityY = 0;
+      }
+
+      canvas.addEventListener("pointerdown", event => {
+        if (drag || event.button !== 0) return;
+        clearInertia();
+        drag = { id: event.pointerId, x: event.clientX, y: event.clientY, time: event.timeStamp, distance: 0 };
+        canvas.setPointerCapture(event.pointerId);
+      });
+
+      canvas.addEventListener("pointermove", event => {
+        if (!drag || event.pointerId !== drag.id) return;
+        const dx = (event.clientX - drag.x) * .009;
+        const dy = (event.clientY - drag.y) * .0065;
+        drag.distance += Math.hypot(event.clientX - drag.x, event.clientY - drag.y);
+        const delta = Math.max(12, event.timeStamp - drag.time);
+        yaw += dx;
+        pitch = Math.max(-.34, Math.min(.46, pitch + dy));
+        velocityX = Math.max(-.0042, Math.min(.0042, dx / delta));
+        velocityY = Math.max(-.0019, Math.min(.0019, dy / delta));
+        drag.x = event.clientX;
+        drag.y = event.clientY;
+        drag.time = event.timeStamp;
+        requestDraw();
+      });
+
+      function endDrag(event) {
+        if (!drag || event.pointerId !== drag.id) return;
+        if (!reducedMotion.matches && event.type === "pointerup" && drag.distance < 5 && event.clientY > height * .63) {
+          ripples.push({ x: event.clientX, y: event.clientY, time: elapsed });
+          if (ripples.length > 12) ripples.shift();
+        }
+        if (reducedMotion.matches || event.type !== "pointerup" || event.timeStamp - drag.time > 90) clearInertia();
+        drag = null;
+        requestDraw();
+      }
+
+      canvas.addEventListener("pointerup", endDrag);
+      canvas.addEventListener("pointercancel", endDrag);
+      canvas.addEventListener("lostpointercapture", endDrag);
+
+      document.addEventListener("keydown", event => {
+        if (event.key !== "Escape" || skipOpening || elapsed >= OPENING_DURATION) return;
+        skipOpening = true;
+        requestDraw();
+      });
+
+      canvas.addEventListener("keydown", event => {
+        const keySteps = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+        const step = keySteps[event.key];
+        if (!step) return;
+        event.preventDefault();
+        clearInertia();
+        yaw += step[0] * 5 * RAD;
+        pitch = Math.max(-.34, Math.min(.46, pitch + step[1] * .06));
+        requestDraw();
+      });
+
+      reducedMotion.addEventListener("change", () => {
+        if (reducedMotion.matches) skipOpening = true;
+        clearInertia();
+        ripples.length = 0;
+        requestDraw();
+      });
+
+      document.addEventListener("visibilitychange", () => { previousTime = 0; });
+
+      resize();
+      new ResizeObserver(resize).observe(canvas);
+    })();
+  </script>
+</body>
+</html>
