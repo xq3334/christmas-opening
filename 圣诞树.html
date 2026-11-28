@@ -16,10 +16,13 @@ button{position:fixed;display:grid;place-items:center;color:#e1d0a7;background:#
 .letter-card[hidden]{display:none}.letter-card svg{display:block;width:100%;height:auto}.letter-card .greeting{width:79%;margin:9px auto 0}.letter-card .sprig{width:63px;margin:0 auto 14px}
 @keyframes unfold{from{opacity:0;transform:translateY(14px) rotate(3deg) scale(.96)}to{opacity:1;transform:none}}
 @media(prefers-reduced-motion:reduce){.letter-card{animation:none}.letter-toggle{transition:none}}
+#painting{touch-action:none;cursor:grab}#painting:active{cursor:grabbing}body:not([data-mode="night"]) .action{display:none}
+.swipe-hint{position:fixed;bottom:max(25px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);pointer-events:none;width:60px;height:32px;color:#f3ddb3}body:not([data-mode="paper"]) .swipe-hint{display:none}.swipe-hint circle{animation:slide-ink 2.6s ease-in-out infinite}@keyframes slide-ink{0%,12%{transform:translateX(0);opacity:.15}35%{opacity:1}78%,100%{transform:translateX(33px);opacity:.12}}@media(prefers-reduced-motion:reduce){.swipe-hint circle{animation:none}}
 </style>
 <body data-mode="paper">
 <canvas id="landscape" aria-hidden="true"></canvas><canvas id="view" tabindex="-1" aria-hidden="true" role="img" aria-label="雪夜里的圣诞树，可拖动或用方向键旋转"></canvas>
-<canvas id="painting" role="img" aria-label="深蓝画纸上的青绿圣诞树，绕着金色灯带，背后是雪山与月轮"></canvas><canvas id="dust" aria-hidden="true"></canvas>
+<canvas id="painting" tabindex="0" role="button" aria-label="彩绘圣诞树。滑动画纸，或按方向键、空格或回车，让树化为彩色星尘"></canvas><canvas id="dust" aria-hidden="true"></canvas>
+<svg class="swipe-hint" viewBox="0 0 60 32" fill="none" stroke="currentColor" aria-hidden="true"><path d="M8 20q12-12 24-8t19-3m-5-1 6 .5-1.6 5" opacity=".66"/><circle cx="11" cy="15" r="3" fill="#f5d995"/></svg>
 <button class="sound" aria-label="开启音乐" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10h3l5-4v12l-5-4H4z"/><path class="mute" d="m16 10 4 4m0-4-4 4"/><path class="wave" d="M16 9q3 3 0 6m2.5-9q6 6 0 12"/></svg></button>
 <button class="action" aria-label="让风吹过画纸"><svg viewBox="0 0 24 24" aria-hidden="true"><g class="breeze"><path d="M3 8h11c4 0 4-5 1-5-1 0-1.7.6-1.8 1.5M2 12h17c3.7 0 3.7-4.7.8-4.7M5 16h8.5c4.2 0 4 5.2.8 5.2"/></g><g class="replay"><path d="M5 10a7.4 7.4 0 1 1 .5 5M5 5v5h5"/></g></svg></button>
 <aside class="letter-area" aria-label="圣诞来信">
@@ -79,6 +82,13 @@ button{position:fixed;display:grid;place-items:center;color:#e1d0a7;background:#
         "38,164,129", "94,234,184", "176,255,228", "255,241,197",
         "255,185,95", "105,224,236", "115,166,255", "187,164,255", "224,248,255"
       ];
+      // Seven pigments with intermediate mixes make a continuous ribbon around the boughs.
+      const pigments=[[246,66,115],[255,134,67],[255,212,94],[72,219,159],[46,190,242],[121,111,255],[219,100,245]];
+      const colorStart=palette.length;
+      for(let i=0;i<pigments.length;i++){
+        const a=pigments[i],b=pigments[(i+1)%pigments.length];
+        for(let j=0;j<4;j++)palette.push(a.map((v,k)=>Math.round(v+(b[k]-v)*j/4)).join(","));
+      }
       const tree = [];
       const lights = [];
       const ribbons = [[], []];
@@ -122,8 +132,9 @@ button{position:fixed;display:grid;place-items:center;color:#e1d0a7;background:#
       const sound = document.querySelector(".sound");
       let fragments = [];
       let skyGrains = [];
-      const skyInks = ["#61cbb6","#a0efda","#87c1dd","#dbbc7e","#fff0bd"];
-      const trailInks = ["#64dbbd72","#b9ffdc79","#8bcde077","#edc1848c","#ffeca68c"];
+      const skyInks = palette.map(rgb=>`rgb(${rgb})`);
+      const trailInks = palette.map(rgb=>`rgba(${rgb},.56)`);
+      let windX=.9,windY=-.43;
       const mode = () => document.body.dataset.mode;
 
       function random() {
@@ -160,9 +171,8 @@ button{position:fixed;display:grid;place-items:center;color:#e1d0a7;background:#
           + (random() - .5) * (.055 + .065 * t);
         const brightness = random();
         const frosted = surface > .69 && (section > .72 || t < .32);
-        const color = frosted && brightness > .69 ? (brightness > .91 ? 8 : 6)
-          : brightness > .985 ? 7 : brightness > .935 ? 3 : brightness > .83 ? 2
-          : brightness > .44 ? 1 : brightness > .27 ? 5 : 0;
+        const hue=t*.94+theta/TAU*.32+.115*Math.sin(theta+4*t)+.046*(brightness-.5);
+        const color=frosted && brightness>.974?8:colorStart+Math.floor((hue+1)%1*28);
         tree.push(point(radius, theta, py, .53 + 1.43 * Math.pow(random(), 3.1), color));
       }
 
@@ -384,6 +394,7 @@ button{position:fixed;display:grid;place-items:center;color:#e1d0a7;background:#
       }
 
       const pointStyles = palette.map(color => [.14, .29, .48, .73, .94].map(alpha => `rgba(${color},${alpha})`));
+      const needleHalos=palette.map(color=>glowSprite(color,.30));
       const groups = pointStyles.flat().map(() => []);
 
       function bloom(px, py, radius, rgb, opacity) {
@@ -518,7 +529,19 @@ button{position:fixed;display:grid;place-items:center;color:#e1d0a7;background:#
       function drawPoints(points, time, ribbon, assemble) {
         for (const group of groups) group.length = 0;
         const spriteScale = Math.max(.67, Math.min(1.25, scale / 131));
-        const brush=assemble&&!ribbon?new Path2D():null;
+        const brushes=assemble&&!ribbon?palette.map(()=>new Path2D()):null;
+        if(!ribbon){
+          ctx.save();ctx.globalCompositeOperation="screen";
+          for(let i=7;i<points.length;i+=59){
+            const p=points[i],gain=assemble?ease(p.launch+p.settle*.7,p.launch+p.settle+.2,time):1;
+            if(!gain)continue;
+            project(p.x,p.y,p.z);
+            const r=scale*perspective*(.12+.034*p.size);
+            ctx.globalAlpha=gain*(.55+.10*Math.sin(time*.85+p.phase));
+            ctx.drawImage(needleHalos[p.color],x-r,y-r,r*2,r*2);
+          }
+          ctx.restore();
+        }
         for (const item of points) {
           let opacity = 1;
           let stretch = 1;
@@ -534,10 +557,10 @@ button{position:fixed;display:grid;place-items:center;color:#e1d0a7;background:#
               const stroke=item.windborne && item.size>1.05;
               if(stroke){
                 projectGrowingNeedle(item,age-.049);
-                brush.moveTo(x,y);
+                brushes[item.color].moveTo(x,y);
               }
               projectGrowingNeedle(item,age);
-              if(stroke)brush.lineTo(x,y);
+              if(stroke)brushes[item.color].lineTo(x,y);
             }
             opacity = item.windborne ? 1 : ease(0,.11,age);
             stretch += Math.sin(rise*Math.PI)*.6;
@@ -549,11 +572,11 @@ button{position:fixed;display:grid;place-items:center;color:#e1d0a7;background:#
             ? (depth > .075 ? 3.78 + twinkle * .85 : .82 + twinkle * .74)
             : 1.65 + depth * 1.05 + twinkle * .73 + item.size * .59;
           const tone = Math.max(0, Math.min(4, Math.round(light * opacity)));
-          const size = item.size * perspective * spriteScale * (ribbon ? 1.12 : 1) * opacity * stretch;
+          const size = item.size * perspective * spriteScale * (ribbon ? 1.12 : 1.26) * opacity * stretch;
           groups[item.color * 5 + tone].push(x, y, size);
         }
         ctx.globalCompositeOperation = "lighter";
-        if(brush){ctx.strokeStyle="#93ead58a";ctx.lineWidth=.72*spriteScale;ctx.stroke(brush)}
+        if(brushes){ctx.lineWidth=.82*spriteScale;brushes.forEach((path,i)=>{ctx.strokeStyle=trailInks[i];ctx.stroke(path)})}
         for (let index = 0; index < groups.length; index++) {
           const group = groups[index];
           if (!group.length) continue;
@@ -1159,7 +1182,8 @@ button{position:fixed;display:grid;place-items:center;color:#e1d0a7;background:#
         const floorY=y;
         paper=pigmentContext;
         paper.setTransform(pixelRatio,0,0,pixelRatio,0,0);
-        const shades=["#487c77","#649a89","#b1ceaf","#d7cb95","#c3a66f","#7dafab","#859fae","#a1a9b5","#ccddd3"];
+        const tempera=(rgb,weight)=>"rgb("+rgb.split(",").map((v,i)=>Math.round(+v*weight+[23,28,43][i]*(1-weight))).join(",")+")";
+        const shades=palette.map(rgb=>tempera(rgb,.91)),midtones=palette.map(rgb=>tempera(rgb,.68)),shadows=palette.map(rgb=>tempera(rgb,.40));
         const marks=tree.map(item=>{
           project(item.x,item.y,item.z);
           return {x,y,depth,item};
@@ -1179,7 +1203,7 @@ button{position:fixed;display:grid;place-items:center;color:#e1d0a7;background:#
           const ax=m.x-side*length*.55, ay=m.y-length*(.48+.22*Math.sin(p.phase));
           const bx=m.x+side*length*.32, by=m.y+length*.21;
           const light=n(i,500);
-          const color=m.depth<-.15?"#284a49":light>.83?shades[p.color]:light>.53?"#49776d":light>.23?"#335e58":"#284e4d";
+          const color=m.depth<-.28||light<.22?shadows[p.color]:light>.68?shades[p.color]:midtones[p.color];
           line(ax,ay,bx,by,color,scale*(.008+n(i,115)*.013));
           if(light>.64 && m.depth>-.4)line(ax,ay,bx,by,shades[p.color],scale*.0055);
         }
@@ -1280,7 +1304,7 @@ button{position:fixed;display:grid;place-items:center;color:#e1d0a7;background:#
             outX:ax+width*.11*Math.sin(a),outY:ay-height*.12*Math.cos(a),
             inX:ax-width*.22*Math.sin(a),inY:ay+height*.20*Math.cos(a),
             rootX:originX+side*width*(.12+.21*u),rootY:y+height*(.05+.15*u),
-            near:nearness,foil,ink:foil?4:lane===1?(i%5?3:4):lane===3?2:i%4?0:1,
+            near:nearness,foil,ink:foil?3:item.color,
             size:foil?2.5+nearness*1.35:.48+nearness**2*1.25,trail:skyNoise(i,917)>.72});
         }
       }
@@ -1336,8 +1360,8 @@ button{position:fixed;display:grid;place-items:center;color:#e1d0a7;background:#
           const tremble=ease(-.18,0,time-p.launch)*(1-ease(0,.16,k));
           const sway=Math.sin(time*34+p.phase)*tremble*scale*.008;
           const wave=Math.sin(k*Math.PI);
-          const px=p.px+scale*(1.75*k*k+.16*wave*Math.cos(p.phase+k*4))+sway;
-          const py=p.py-scale*(k*(.54+.7*k)+.26*wave*Math.sin(p.phase+k*5));
+          const px=p.px+scale*(windX*2*k*k+.23*wave*Math.cos(p.phase+k*4))+sway;
+          const py=p.py+scale*(windY*2*k*k-.32*k+.26*wave*Math.sin(p.phase+k*5));
           const w=p.w/pixelRatio*(1+k*.45),h=p.h/pixelRatio*(1-k*.52);
           windInk.globalAlpha=1-ease(.42,1,k);
           windInk.drawImage(pigment,p.sx,p.sy,p.w,p.h,px-w/2,py-h/2,w,h);
@@ -1373,13 +1397,16 @@ button{position:fixed;display:grid;place-items:center;color:#e1d0a7;background:#
         render(elapsed);
         document.body.dataset.mode="night";
         painting.setAttribute("aria-hidden","true");
+        painting.tabIndex=-1;
         canvas.removeAttribute("aria-hidden");canvas.tabIndex=0;
         action.disabled=false;action.setAttribute("aria-label","回到画纸");
         windInk.clearRect(0,0,width,height);
         canvas.focus({preventScroll:true});
       }
-      function startWind() {
+      function startWind(dx,dy) {
         if(mode()!=="paper")return;
+        const length=Math.hypot(dx,dy);
+        windX=dx/length;windY=dy/length;
         document.body.dataset.mode="wind";
         action.disabled=true;
         active=true;skipOpening=reducedMotion.matches;elapsed=0;previousTime=0;
@@ -1389,14 +1416,43 @@ button{position:fixed;display:grid;place-items:center;color:#e1d0a7;background:#
       }
       function replay(){
         active=false;drag=null;cancelAnimationFrame(frame);frame=0;
-        painting.style.opacity="1";painting.removeAttribute("aria-hidden");
+        painting.style.opacity="1";painting.removeAttribute("aria-hidden");painting.tabIndex=0;
         windInk.clearRect(0,0,width,height);windInk.drawImage(pigment,0,0,width,height);
         canvas.tabIndex=-1;canvas.setAttribute("aria-hidden","true");
-        document.body.dataset.mode="paper";action.setAttribute("aria-label","让风吹过画纸");
-        action.focus({preventScroll:true});
+        document.body.dataset.mode="paper";
+        painting.focus({preventScroll:true});
       }
-      painting.addEventListener("click",startWind);
-      action.onclick=()=>{if(mode()==="night")replay();else startWind()};
+      let swipe=null;
+      painting.addEventListener("pointerdown",e=>{
+        if(mode()!=="paper"||!e.isPrimary||e.button!==0)return;
+        swipe={id:e.pointerId,x:e.clientX,y:e.clientY};
+        painting.setPointerCapture(e.pointerId);
+      });
+      function trackSwipe(e){
+        if(!swipe||e.pointerId!==swipe.id)return;
+        const dx=e.clientX-swipe.x,dy=e.clientY-swipe.y;
+        if(Math.hypot(dx,dy)<Math.min(46,Math.max(22,width*.065)))return;
+        swipe=null;
+        startWind(dx,dy);
+      }
+      painting.addEventListener("pointermove",trackSwipe);
+      painting.addEventListener("pointerup",e=>{trackSwipe(e);if(swipe?.id===e.pointerId)swipe=null});
+      for(const name of ["pointercancel","lostpointercapture"])painting.addEventListener(name,e=>{if(swipe?.id===e.pointerId)swipe=null});
+      let wheelX=0,wheelY=0,lastWheel=-Infinity;
+      painting.addEventListener("wheel",e=>{
+        if(mode()!=="paper"||e.ctrlKey)return;
+        e.preventDefault();
+        if(e.timeStamp-lastWheel>180){wheelX=0;wheelY=0}
+        lastWheel=e.timeStamp;
+        const unit=e.deltaMode===1?16:e.deltaMode===2?height:1;
+        wheelX+=e.deltaX*unit;wheelY+=e.deltaY*unit;
+        if(Math.hypot(wheelX,wheelY)>=42)startWind(-wheelX,-wheelY);
+      },{passive:false});
+      painting.addEventListener("keydown",e=>{
+        const direction={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]," ":[1,-.35],Enter:[1,-.35]}[e.key];
+        if(direction){e.preventDefault();startWind(...direction)}
+      });
+      action.onclick=()=>{if(mode()==="night")replay()};
       document.addEventListener("keydown",e=>{if(e.key==="Escape" && mode()==="wind")finishWind()});
       reducedMotion.addEventListener("change",()=>{if(reducedMotion.matches && mode()==="wind")finishWind()});
       // Render the 16-bar chorus once. The audio clock keeps the band together even
