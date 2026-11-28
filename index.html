@@ -89,6 +89,31 @@ button{position:fixed;display:grid;place-items:center;color:#e1d0a7;background:#
         const a=pigments[i],b=pigments[(i+1)%pigments.length];
         for(let j=0;j<4;j++)palette.push(a.map((v,k)=>Math.round(v+(b[k]-v)*j/4)).join(","));
       }
+      // Contours traced in the coordinate system of the supplied 286 × 286 portrait.
+      const portraitInk=palette.length;
+      palette.push("255,235,215","255,131,182","153,199,255","255,221,128","227,188,255");
+      const portraitLines=[
+        [0,"M96 73 C82 77 77 79 68 77 C51 69 37 66 32 79 C27 89 32 105 35 114 C34 131 40 155 54 166 C70 180 98 182 122 175 C146 169 161 158 165 142 C169 128 166 119 159 109 M123 65 C122 53 132 49 140 53 C147 57 151 64 152 74"],
+        [1,"M119 72 C113 65 107 45 99 47 C92 48 89 75 98 88 C101 96 113 88 121 83 M130 82 C140 84 142 101 155 112 C165 119 174 104 171 88 C168 73 149 69 132 73 M117 72 C124 65 134 68 135 78 C136 89 121 91 117 82 Z"],
+        [0,"M73 146 C72 136 83 134 86 143 C89 153 76 157 73 146Z M140 129 C139 118 149 116 150 127 C151 138 142 142 140 129Z M45 137l9 3 M46 150l10 0 M53 164l9-5"],
+        [3,"M109 148 C107 139 123 138 123 146 C123 153 111 155 109 148Z"],
+        [2,"M54 168 C42 160 26 176 25 190 C20 204 29 219 44 222 M60 205 C54 219 52 224 49 226 C60 231 66 227 72 233 C82 239 88 231 94 237 C104 242 111 233 116 234 C126 233 128 226 134 226 L142 218 Q136 209 130 202 L129 178 M83 177 Q93 199 110 202 Q123 193 129 177 M77 214l-6 13 M88 218l-3 14 M111 216l1 12 M122 210l5 11"],
+        [0,"M74 175 C64 171 46 185 42 199 C38 210 53 214 63 207 C73 202 85 192 85 185 M131 169 C140 166 150 159 161 161 C172 163 172 174 164 181 C156 187 139 185 131 181 M48 226 C44 235 41 251 48 258 C59 268 70 251 77 235 M87 238 C82 248 90 258 101 253 Q110 248 115 235"],
+        [1,"M108 186 C105 178 116 176 119 181 C126 173 133 179 128 187 L118 198 Q111 193 108 186Z"],
+        [1,"M167 166 L218 84"],
+        [1,"M214 57 Q207 36 216 38 Q223 38 228 43 Q241 31 246 40 L247 51 Q264 60 260 67 Q258 72 246 75 L237 89 Q232 98 224 86 L218 77 Q200 78 205 68Z"],
+        [0,"M227 67 Q231 60 235 65 Q238 69 232 72 Q227 72 227 67Z"]
+      ];
+      const portraitSamples=[];
+      for(const [color,d] of portraitLines){
+        const curve=document.createElementNS("http://www.w3.org/2000/svg","path");
+        curve.setAttribute("d",d);
+        const length=curve.getTotalLength(),count=Math.ceil(length*2);
+        for(let j=0;j<count;j++){
+          const p=curve.getPointAtLength((j+.5)*length/count);
+          portraitSamples.push({x:p.x,y:p.y,ink:portraitInk+color});
+        }
+      }
       const tree = [];
       const lights = [];
       const ribbons = [[], []];
@@ -1284,13 +1309,14 @@ button{position:fixed;display:grid;place-items:center;color:#e1d0a7;background:#
           const item=tree[i];
           item.windborne=i%stride===0;
           if(!item.windborne)continue;
-          const u=skyNoise(i,912), lane=i/stride%4, phase=item.phase;
+          const u=skyNoise(i,912), phase=item.phase;
           const nearness=skyNoise(i,913), foil=nearness>.979;
-          const spread=(skyNoise(i,914)-.5)*(.18+u*.32);
-          const a=lane*TAU/4+u*2.74+.35+spread;
-          const reach=.18+.88*u;
-          const ax=width*(.5+.50*reach*Math.cos(a));
-          const ay=height*(.42+.42*reach*Math.sin(a))+(skyNoise(i,915)-.5)*height*.055;
+          const fraction=(i/stride+u)*stride/tree.length;
+          const sample=portraitSamples[Math.min(portraitSamples.length-1,Math.floor(fraction*portraitSamples.length))];
+          const unit=Math.min(width*.82/238,height*.70/230);
+          const ax=width*.5+(sample.x-143+(u-.5)*1.7)*unit;
+          const ay=height*.46+(sample.y-148+(nearness-.5)*1.7)*unit;
+          const a=phase+u*2.74;
           project(item.x,item.y,item.z);
           const ox=x,oy=y;
           const depart=.21+Math.max(0,(ox-originX)/scale+1.5)*.29+(originY-oy)/scale*.07+nearness*.24;
@@ -1299,12 +1325,11 @@ button{position:fixed;display:grid;place-items:center;color:#e1d0a7;background:#
             1.14*(item.orbitX*Math.sin(rotate)+item.orbitZ*Math.cos(rotate)));
           const side=ax>originX?1:-1;
           skyGrains.push({ox,oy,ax,ay,endX:x,endY:y,phase,depart,
-            peak:2.39+u*.38+nearness*.22,turn:3.04+nearness*.99+u*.24,land:item.launch,
-            // The outer arcs share a tangent. At the root the streams skim the ice.
+            peak:2.18+u*.25+nearness*.12,turn:4.01+nearness*.37+u*.12,land:item.launch,
             outX:ax+width*.11*Math.sin(a),outY:ay-height*.12*Math.cos(a),
             inX:ax-width*.22*Math.sin(a),inY:ay+height*.20*Math.cos(a),
             rootX:originX+side*width*(.12+.21*u),rootY:y+height*(.05+.15*u),
-            near:nearness,foil,ink:foil?3:item.color,
+            near:nearness,foil,ink:sample.ink,treeInk:foil?3:item.color,
             size:foil?2.5+nearness*1.35:.48+nearness**2*1.25,trail:skyNoise(i,917)>.72});
         }
       }
@@ -1316,8 +1341,8 @@ button{position:fixed;display:grid;place-items:center;color:#e1d0a7;background:#
         }else if(time<p.turn){
           const k=(time-p.peak)/(p.turn-p.peak);
           const drift=Math.sin(Math.PI*k);
-          out.x=p.ax+scale*.065*Math.cos(p.phase)*drift;
-          out.y=p.ay+scale*.065*Math.sin(p.phase)*drift;
+          out.x=p.ax+scale*.004*Math.cos(p.phase)*drift;
+          out.y=p.ay+scale*.004*Math.sin(p.phase)*drift;
         }else{
           const k=ease(p.turn,p.land,time),v=1-k;
           out.x=v*v*v*p.ax+3*v*v*k*p.inX+3*v*k*k*p.rootX+k*k*k*p.endX;
@@ -1331,18 +1356,21 @@ button{position:fixed;display:grid;place-items:center;color:#e1d0a7;background:#
         for(const p of skyGrains){
           if(time<=p.depart||time>=p.land)continue;
           skyPosition(p,time,here);
-          const r=p.size*ease(p.depart,p.depart+.24,time)*(.87+.23*Math.sin(p.phase+time*2.8));
+          const inPortrait=time>=p.peak-.28 && time<=p.turn+.23;
+          const color=inPortrait?p.ink:p.treeInk;
+          const weight=inPortrait?(p.foil?.45:1.6):1;
+          const r=weight*p.size*ease(p.depart,p.depart+.24,time)*(.87+.23*Math.sin(p.phase+time*2.8));
           if(p.foil){
             const wide=r*(.22+.78*Math.abs(Math.cos(p.phase+time*3.2)));
             const glow=wide*3.9;
             ink.drawImage(goldHalo,here.x-glow,here.y-glow,glow*2,glow*2);
-            const shape=dots[p.ink];shape.moveTo(here.x-wide,here.y+r*.25);
+            const shape=dots[color];shape.moveTo(here.x-wide,here.y+r*.25);
             shape.lineTo(here.x,here.y-r*.76);shape.lineTo(here.x+wide,here.y-r*.25);
             shape.lineTo(here.x,here.y+r*.76);shape.closePath();
-          }else dots[p.ink].rect(here.x,here.y,r,r);
+          }else dots[color].rect(here.x,here.y,r,r);
           if(!p.trail)continue;
           skyPosition(p,Math.max(p.depart,time-.046-.049*p.near),tail);
-          trails[p.ink].moveTo(tail.x,tail.y);trails[p.ink].lineTo(here.x,here.y);
+          trails[color].moveTo(tail.x,tail.y);trails[color].lineTo(here.x,here.y);
         }
         for(let i=0;i<skyInks.length;i++){
           ink.strokeStyle=trailInks[i];ink.lineWidth=i>2?.85:.57;ink.stroke(trails[i]);
