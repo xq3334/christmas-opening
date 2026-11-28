@@ -8,6 +8,9 @@
 *{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:#0c1c28;color:#e1cb9c}canvas{position:fixed;inset:0;display:block;width:100%;height:100%}#landscape,#dust{pointer-events:none}#painting{cursor:pointer;touch-action:manipulation}#view{touch-action:none;cursor:grab}#view:active{cursor:grabbing}body[data-mode="night"] #painting,body[data-mode="night"] #dust{display:none}body[data-mode="wind"] #painting{pointer-events:none}
 button{position:fixed;display:grid;place-items:center;color:#e1d0a7;background:#142831a6;border:1px solid #c7bc914a;border-radius:50%;cursor:pointer;transition:background .24s,opacity .3s}button:hover{background:#29414b}button:focus-visible,canvas:focus-visible{outline:1px solid #ebd196;outline-offset:-3px}button svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.35;stroke-linecap:round;stroke-linejoin:round}.sound{width:40px;height:40px;top:max(22px,env(safe-area-inset-top));right:max(24px,env(safe-area-inset-right))}.action{width:49px;height:49px;bottom:max(23px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%)}.replay,.wave{display:none}body[data-mode="night"] .replay,.sound[aria-pressed="true"] .wave{display:block}body[data-mode="night"] .breeze,.sound[aria-pressed="true"] .mute{display:none}body[data-mode="wind"] .action{opacity:0;pointer-events:none}
 .letter-area{position:fixed;z-index:3;right:max(17px,env(safe-area-inset-right));bottom:max(16px,env(safe-area-inset-bottom))}
+.letter-area{visibility:hidden;opacity:0;transition:opacity .22s ease}body[data-seal] .letter-area{visibility:visible;opacity:1}body[data-mode="night"] .letter-area{animation:seal-lift .65s ease-out both}
+@keyframes seal-lift{0%,100%{transform:translateY(0) rotate(0)}40%{transform:translateY(-7px) rotate(-4deg)}}
+@media(prefers-reduced-motion:reduce){body[data-mode="night"] .letter-area{animation:none}.letter-area{transition:none}}
 .letter-toggle{position:relative;width:61px;height:48px;border:0;border-radius:5px;background:transparent;filter:drop-shadow(0 3px 6px #0006);transform:rotate(-7deg);transition:transform .25s}
 .letter-toggle:hover,.letter-toggle[aria-expanded=true]{background:transparent;transform:rotate(0) translateY(-2px)}
 .letter-toggle svg{width:100%;height:100%;stroke:none;overflow:visible}
@@ -25,7 +28,7 @@ button{position:fixed;display:grid;place-items:center;color:#e1d0a7;background:#
 <svg class="swipe-hint" viewBox="0 0 60 32" fill="none" stroke="currentColor" aria-hidden="true"><path d="M8 20q12-12 24-8t19-3m-5-1 6 .5-1.6 5" opacity=".66"/><circle cx="11" cy="15" r="3" fill="#f5d995"/></svg>
 <button class="sound" aria-label="开启音乐" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10h3l5-4v12l-5-4H4z"/><path class="mute" d="m16 10 4 4m0-4-4 4"/><path class="wave" d="M16 9q3 3 0 6m2.5-9q6 6 0 12"/></svg></button>
 <button class="action" aria-label="让风吹过画纸"><svg viewBox="0 0 24 24" aria-hidden="true"><g class="breeze"><path d="M3 8h11c4 0 4-5 1-5-1 0-1.7.6-1.8 1.5M2 12h17c3.7 0 3.7-4.7.8-4.7M5 16h8.5c4.2 0 4 5.2.8 5.2"/></g><g class="replay"><path d="M5 10a7.4 7.4 0 1 1 .5 5M5 5v5h5"/></g></svg></button>
-<aside class="letter-area" aria-label="圣诞来信">
+<aside class="letter-area" aria-label="圣诞来信" inert>
   <button type="button" class="letter-toggle" aria-label="打开圣诞信件" aria-expanded="false" aria-controls="christmas-letter">
     <svg viewBox="0 0 64 48" aria-hidden="true"><path fill="#efe0bd" stroke="#b59a68" d="M3 6h58v37H3z"/><path fill="#e4cfa7" stroke="#bda277" stroke-width=".8" d="m3 42 23-21h13l22 21z"/><path fill="#fff0d2" stroke="#bb9e6d" stroke-width="1" d="m3 6 29 23L61 6z"/><path fill="#8e3743" stroke="#6b2932" d="M31 20q3-2 6 1 4 0 4 5 1 4-3 6-3 3-7 1-5-1-5-6-1-4 5-7z"/><path fill="#eac68a" d="m33 22 1.1 3.5 3.5 1-3.5 1.1L33 31l-1-3.4-3.4-1.1 3.4-1z"/></svg>
   </button>
@@ -43,6 +46,7 @@ button{position:fixed;display:grid;place-items:center;color:#e1d0a7;background:#
       toggle.setAttribute("aria-label",open?"收起圣诞信件":"打开圣诞信件");
     }
     toggle.addEventListener("click",()=>show(card.hidden));
+    area.addEventListener("resetletter",()=>show(false));
     document.addEventListener("pointerdown",event=>{if(!card.hidden&&!area.contains(event.target))show(false)});
     document.addEventListener("keydown",event=>{
       if(event.key==="Escape"&&!card.hidden){event.stopImmediatePropagation();show(false);toggle.focus({preventScroll:true})}
@@ -72,12 +76,15 @@ button{position:fixed;display:grid;place-items:center;color:#e1d0a7;background:#
       const STAR = 2.04;
       const TURN_SPEED = .0001;
       const WIND_END = 2.5;
-      const IMPACT = 4.64;
-      const GROWTH_START = 4.76;
-      const GOLD_START = 8.52;
-      const GOLD_END = 9.58;
-      const STAR_IGNITION = 9.65;
-      const OPENING_DURATION = 10.18;
+      const WAND_RELEASE = 4.65;
+      const IMPACT = WAND_RELEASE+1.04;
+      const GROWTH_START = IMPACT+.78;
+      const GOLD_START = GROWTH_START+3.76;
+      const GOLD_END = GOLD_START+1.06;
+      const STAR_IGNITION = GOLD_END+.07;
+      const SEAL_FLIGHT = STAR_IGNITION+.60;
+      const OPENING_DURATION = SEAL_FLIGHT+1.24;
+      const letter=document.querySelector(".letter-area");
       const palette = [
         "38,164,129", "94,234,184", "176,255,228", "255,241,197",
         "255,185,95", "105,224,236", "115,166,255", "187,164,255", "224,248,255"
@@ -487,6 +494,8 @@ button{position:fixed;display:grid;place-items:center;color:#e1d0a7;background:#
         const fallDistance = height + 52;
         const driftWidth = width + 112;
         const snowLight=mode()==="wind"?.43+.57*ease(GROWTH_START,GOLD_START,time):1;
+        const quiet=mode()==="wind"?ease(2.05,2.55,time)*(1-ease(WAND_RELEASE,IMPACT+.3,time)):0;
+        const unit=portraitScale();
         for (let index = 0; index < snowCount; index++) {
           const flake = snowfall[index];
           if (flake.foreground !== foreground) continue;
@@ -494,7 +503,8 @@ button{position:fixed;display:grid;place-items:center;color:#e1d0a7;background:#
           const drift = Math.sin(time * .43 + flake.phase) * flake.sway;
           const px = (flake.x * driftWidth + time * flake.speed * .18) % driftWidth - 56 + drift;
           const diameter = flake.radius * (flake.crystal ? 6.5 : flake.soft ? 6.8 : 2.92);
-          ctx.globalAlpha = snowLight * flake.opacity * (flake.soft ? .62 : 1);
+          const dist=quiet?((px-width*.5)/(unit*130))**2+((py-height*.46)/(unit*126))**2:3;
+          ctx.globalAlpha = snowLight * flake.opacity * (flake.soft ? .62 : 1)*(1-.88*quiet*(1-ease(.65,1.6,dist)));
           const sprite = flake.crystal ? crystal : flake.soft ? softSnow : snowSprite;
           ctx.drawImage(sprite, px - diameter / 2, py - diameter / 2, diameter, diameter);
         }
@@ -1302,6 +1312,12 @@ button{position:fixed;display:grid;place-items:center;color:#e1d0a7;background:#
 
       // Each travelling grain belongs to a needle. Its last sky coordinate is exactly
       // the inlet used by drawPoints on that needle's first frame of growth.
+      function portraitScale(){return Math.min(width*.82/238,height*.70/230)}
+      function wandPath(k, bx, by){
+        const unit=portraitScale(), tipX=width*.5+88*unit,tipY=height*.46-81*unit,v=1-k;
+        return {x:v*v*tipX+2*v*k*(tipX+unit*44)+k*k*bx,
+                y:v*v*tipY+2*v*k*(tipY-unit*40)+k*k*by};
+      }
       function prepareSkyGrains() {
         skyGrains=[];
         const stride=width<600?4:3;
@@ -1313,7 +1329,7 @@ button{position:fixed;display:grid;place-items:center;color:#e1d0a7;background:#
           const nearness=skyNoise(i,913), foil=nearness>.979;
           const fraction=(i/stride+u)*stride/tree.length;
           const sample=portraitSamples[Math.min(portraitSamples.length-1,Math.floor(fraction*portraitSamples.length))];
-          const unit=Math.min(width*.82/238,height*.70/230);
+          const unit=portraitScale();
           const ax=width*.5+(sample.x-143+(u-.5)*1.7)*unit;
           const ay=height*.46+(sample.y-148+(nearness-.5)*1.7)*unit;
           const a=phase+u*2.74;
@@ -1325,10 +1341,10 @@ button{position:fixed;display:grid;place-items:center;color:#e1d0a7;background:#
             1.14*(item.orbitX*Math.sin(rotate)+item.orbitZ*Math.cos(rotate)));
           const side=ax>originX?1:-1;
           skyGrains.push({ox,oy,ax,ay,endX:x,endY:y,phase,depart,
-            peak:2.18+u*.25+nearness*.12,turn:4.01+nearness*.37+u*.12,land:item.launch,
+            peak:2.18+u*.25+nearness*.12,turn:IMPACT+nearness*.22,land:item.launch,
             outX:ax+width*.11*Math.sin(a),outY:ay-height*.12*Math.cos(a),
-            inX:ax-width*.22*Math.sin(a),inY:ay+height*.20*Math.cos(a),
-            rootX:originX+side*width*(.12+.21*u),rootY:y+height*(.05+.15*u),
+            inX:(ax+width*.5+88*unit)*.5+unit*16*u,inY:Math.min(ay,height*.46-81*unit)+unit*18*u,
+            rootX:width*.5+unit*(120+side*10*u),rootY:height*.46-unit*95,
             near:nearness,foil,ink:sample.ink,treeInk:foil?3:item.color,
             size:foil?2.5+nearness*1.35:.48+nearness**2*1.25,trail:skyNoise(i,917)>.72});
         }
@@ -1357,7 +1373,7 @@ button{position:fixed;display:grid;place-items:center;color:#e1d0a7;background:#
           if(time<=p.depart||time>=p.land)continue;
           skyPosition(p,time,here);
           const inPortrait=time>=p.peak-.28 && time<=p.turn+.23;
-          const color=inPortrait?p.ink:p.treeInk;
+          const color=inPortrait || (time>=p.turn&&time<p.turn+(p.land-p.turn)*.8)?p.ink:p.treeInk;
           const weight=inPortrait?(p.foil?.45:1.6):1;
           const r=weight*p.size*ease(p.depart,p.depart+.24,time)*(.87+.23*Math.sin(p.phase+time*2.8));
           if(p.foil){
@@ -1379,6 +1395,40 @@ button{position:fixed;display:grid;place-items:center;color:#e1d0a7;background:#
         ink.restore();
       }
 
+      function drawExpression(time){
+        const strength=ease(2.2,2.58,time)*(1-ease(IMPACT,IMPACT+.35,time));
+        if(!strength)return;
+        const ink=windInk,unit=portraitScale();
+        ink.save();ink.translate(width*.5-143*unit,height*.46-148*unit);ink.scale(unit,unit);
+        ink.globalAlpha=strength;
+        for(const [cx,cy,rx,ry] of [[79.7,145.5,5,7.1],[145.1,128.5,4,6.8]]){
+          ink.fillStyle="#473039";ink.beginPath();ink.ellipse(cx,cy,rx,ry,-.12,0,TAU);ink.fill();
+          ink.fillStyle="#fff3df";ink.beginPath();ink.arc(cx-rx*.30,cy-ry*.42,1.55,0,TAU);ink.fill();
+        }
+        const gold=ink.createLinearGradient(0,141,0,153);
+        gold.addColorStop(0,"#fff8c5");gold.addColorStop(.46,"#ffd574");gold.addColorStop(1,"#cb833d");
+        ink.fillStyle=gold;ink.beginPath();ink.ellipse(116,146.2,6,4.7,-.14,0,TAU);ink.fill();
+        ink.restore();
+      }
+      function drawSealFlight(time){
+        if(time<SEAL_FLIGHT)return;
+        project(0,STAR,0);
+        const sx=x,sy=y,box=letter.getBoundingClientRect();
+        const tx=box.left+box.width*.52,ty=box.top+box.height*.56;
+        const k=ease(SEAL_FLIGHT,OPENING_DURATION,time),ink=windInk;
+        if(k>.77)document.body.dataset.seal="";
+        ink.save();ink.globalCompositeOperation="lighter";
+        for(let j=18;j>=0;j--){
+          const f=Math.max(0,k-j*.0065),v=1-f;
+          const px=v*v*sx+2*f*v*(sx+(tx-sx)*.79)+f*f*tx;
+          const py=v*v*sy+2*f*v*(sy-.05*height)+f*f*ty;
+          ink.globalAlpha=(1-j/19)**1.7;
+          const r=j===0?Math.max(9,scale*.13):3.5;
+          ink.drawImage(goldHalo,px-r,py-r,2*r,2*r);
+          ink.fillStyle="#fff2bd";ink.fillRect(px-.9,py-.9,1.8,1.8);
+        }
+        ink.restore();
+      }
       function drawWind(time) {
         painting.style.opacity=String(1-ease(.54,WIND_END,time));
         windInk.clearRect(0,0,width,height);
@@ -1396,17 +1446,25 @@ button{position:fixed;display:grid;place-items:center;color:#e1d0a7;background:#
         }
         windInk.globalAlpha=1;
         if(time<GOLD_START)drawSkyGrains(time);
+        drawExpression(time);
+        drawSealFlight(time);
       }
 
       function drawSeed(time) {
-        if(time<IMPACT-.94)return;
-        const k=ease(IMPACT-.94,IMPACT,time);
-        const fade=ease(IMPACT-.94,IMPACT-.71,time)*(1-ease(IMPACT,IMPACT+.32,time));
+        if(time<WAND_RELEASE-.30)return;
+        const k=ease(WAND_RELEASE,IMPACT,time);
+        const fade=ease(WAND_RELEASE-.30,WAND_RELEASE-.06,time)*(1-ease(IMPACT,IMPACT+.32,time));
         if(fade>0){
-          project((1-k)*(.84+Math.sin(k*TAU)*.18),FLOOR+2.95*(1-k*k),.16*(1-k));
-          ctx.globalAlpha=fade;
-          const r=scale*.12;ctx.drawImage(goldHalo,x-r,y-r,r*2,r*2);
-          flare(x,y,scale*.022,scale*.037,"#ffe1a2");
+          project(0,FLOOR,0);
+          const bx=x,by=y;
+          for(let i=24;i>=0;i--){
+            const p=wandPath(Math.max(0,k-i*.005),bx,by);
+            if(i&&k<i*.005)continue;
+            ctx.globalAlpha=fade*(1-i/25)**1.6;
+            if(i){ctx.fillStyle=i%3?"#ffdab1":"#ffd0e0";ctx.fillRect(p.x,p.y,1.6,1.6);continue}
+            const r=scale*(.17+.07*(1-k));ctx.drawImage(goldHalo,p.x-r,p.y-r,r*2,r*2);
+            flare(p.x,p.y,scale*.055,scale*.080,k<.1?"#ffe0f2":"#fff0ad");
+          }
         }
         for(let i=0;i<84;i++){
           const phase=i*2.39996, t=ease(IMPACT-.04, GROWTH_START+.52,time-(i%11)*.012);
@@ -1414,7 +1472,7 @@ button{position:fixed;display:grid;place-items:center;color:#e1d0a7;background:#
           const a=phase+t*3,r=(1-t)*(1.3+.6*Math.cos(phase));
           project(Math.cos(a)*r,FLOOR+.06*t,Math.sin(a)*r);
           ctx.globalAlpha=Math.sin(t*Math.PI)*.8;
-          ctx.fillStyle=i%6?"#9fe2cf":"#f2d196";ctx.fillRect(x,y,1.5,1);
+          ctx.fillStyle=["#ffb3d4","#ffeada","#99c5ff"][i%3];ctx.fillRect(x,y,1.5,1);
         }
         ctx.globalAlpha=1;
       }
@@ -1424,6 +1482,7 @@ button{position:fixed;display:grid;place-items:center;color:#e1d0a7;background:#
         elapsed=Math.max(elapsed,OPENING_DURATION);
         render(elapsed);
         document.body.dataset.mode="night";
+        document.body.dataset.seal="";letter.inert=false;
         painting.setAttribute("aria-hidden","true");
         painting.tabIndex=-1;
         canvas.removeAttribute("aria-hidden");canvas.tabIndex=0;
@@ -1443,6 +1502,7 @@ button{position:fixed;display:grid;place-items:center;color:#e1d0a7;background:#
         if(reducedMotion.matches){finishWind();return}
       }
       function replay(){
+        letter.dispatchEvent(new Event("resetletter"));letter.inert=true;delete document.body.dataset.seal;
         active=false;drag=null;cancelAnimationFrame(frame);frame=0;
         painting.style.opacity="1";painting.removeAttribute("aria-hidden");painting.tabIndex=0;
         windInk.clearRect(0,0,width,height);windInk.drawImage(pigment,0,0,width,height);
